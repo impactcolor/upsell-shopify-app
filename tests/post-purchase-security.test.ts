@@ -15,6 +15,8 @@ const selection = ({
   maxQuantity = 2,
   exactQuantity = false,
   bundleChanges,
+  sourceVariantId,
+  purchasedLineProperties,
   change = {
     type: "add_variant",
     variantId: 123,
@@ -31,6 +33,8 @@ const selection = ({
   maxQuantity?: number;
   exactQuantity?: boolean;
   bundleChanges?: unknown;
+  sourceVariantId?: unknown;
+  purchasedLineProperties?: unknown;
   change?: unknown;
 } = {}) =>
   jwt.sign(
@@ -40,6 +44,8 @@ const selection = ({
       maxQuantity,
       exactQuantity,
       bundleChanges,
+      sourceVariantId,
+      purchasedLineProperties,
       change,
     },
     process.env.SHOPIFY_API_SECRET!,
@@ -77,6 +83,63 @@ assert.deepEqual(verified.changes, [
     },
   },
 ]);
+
+const personalizedChangeset = signPostPurchaseChangeset({
+  shop: "quality-test.myshopify.com",
+  referenceId: "purchase-reference",
+  selectionToken: selection({
+    sourceVariantId: "gid://shopify/ProductVariant/456",
+    purchasedLineProperties: [
+      { key: "Custom Text", value: "S" },
+      { key: "Custom Text Two", value: "MARTINEZ" },
+      { key: "_private", value: "do not copy" },
+    ],
+  }),
+  quantity: 1,
+});
+const personalizedVerified = jwt.verify(
+  personalizedChangeset,
+  process.env.SHOPIFY_API_SECRET!,
+) as {
+  changes: Array<{
+    type: string;
+    namespace?: string;
+    key?: string;
+    value?: string;
+    valueType?: string;
+  }>;
+};
+assert.equal(personalizedVerified.changes.length, 2);
+assert.deepEqual(personalizedVerified.changes[1], {
+  type: "set_metafield",
+  namespace: "upsell",
+  key: "personalization",
+  value: JSON.stringify({
+    version: 1,
+    upsell: true,
+    sourceVariantId: "456",
+    offerVariantId: "123",
+    properties: [
+      { key: "Custom Text", value: "S" },
+      { key: "Custom Text Two", value: "MARTINEZ" },
+    ],
+  }),
+  valueType: "json_string",
+});
+
+const blankPersonalizationChangeset = signPostPurchaseChangeset({
+  shop: "quality-test.myshopify.com",
+  referenceId: "purchase-reference",
+  selectionToken: selection({
+    purchasedLineProperties: [{ key: "Custom Text", value: "" }],
+  }),
+  quantity: 1,
+});
+const blankPersonalizationVerified = jwt.verify(
+  blankPersonalizationChangeset,
+  process.env.SHOPIFY_API_SECRET!,
+) as { changes: Array<{ type: string }> };
+assert.equal(blankPersonalizationVerified.changes.length, 1);
 
 assert.throws(() =>
   signPostPurchaseChangeset({

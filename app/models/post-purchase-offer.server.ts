@@ -234,9 +234,22 @@ export const getEligiblePostPurchaseOffer = async ({
 
     if (!eligibility.eligible) continue;
 
+    const purchasedLineProperties =
+      propertiesByVariantId.get(
+        normalizeShopifyId(eligibility.line.variantId),
+      ) ?? [];
     const variants = variantsForAction(offer, eligibility.line, catalog);
     const candidates = variants
-      .map((variant) => createCandidate({ shop, referenceId, offer, variant }))
+      .map((variant) =>
+        createCandidate({
+          shop,
+          referenceId,
+          offer,
+          variant,
+          sourceVariantId: eligibility.line.variantId,
+          purchasedLineProperties,
+        }),
+      )
       .filter((candidate): candidate is OfferCandidate => candidate !== null);
 
     console.info("[post-purchase] Built candidates", {
@@ -263,10 +276,7 @@ export const getEligiblePostPurchaseOffer = async ({
             offer.discountType === "BUNDLE_PRICE"
               ? String(offer.discountValue)
               : null,
-          purchasedLineProperties:
-            propertiesByVariantId.get(
-              normalizeShopifyId(eligibility.line.variantId),
-            ) ?? [],
+          purchasedLineProperties,
           content: {
             headline: offer.headline,
             showHeadline: offer.showHeadline,
@@ -438,9 +448,22 @@ export const signPostPurchaseChangeset = ({
     throw new Error("Invalid bundle changes");
   }
 
-  const changes = selection.exactQuantity
+  const productChanges = selection.exactQuantity
     ? bundleChanges
     : [{ ...change, quantity }];
+  const purchasedLineProperties = sanitizeLineItemProperties(
+    Array.isArray(selection.purchasedLineProperties)
+      ? selection.purchasedLineProperties
+      : [],
+  );
+  const personalizationChange = createUpsellPersonalizationChange({
+    sourceVariantId: selection.sourceVariantId,
+    offerVariantId: change.variantId,
+    properties: purchasedLineProperties,
+  });
+  const changes = personalizationChange
+    ? [...productChanges, personalizationChange]
+    : productChanges;
 
   return jwt.sign(
     {
@@ -460,11 +483,15 @@ const createCandidate = ({
   referenceId,
   offer,
   variant,
+  sourceVariantId,
+  purchasedLineProperties,
 }: {
   shop: string;
   referenceId: string;
   offer: UpsellOffer;
   variant: CatalogVariant;
+  sourceVariantId: string | number;
+  purchasedLineProperties: PurchasedLineProperty[];
 }): OfferCandidate | null => {
   const price = Number(variant.price);
   const configuredValue = Number(offer.discountValue);
@@ -505,6 +532,8 @@ const createCandidate = ({
       offerId: offer.id,
       maxQuantity: offer.maxQuantity,
       exactQuantity: offer.discountType === "BUNDLE_PRICE",
+      sourceVariantId: normalizeShopifyId(sourceVariantId),
+      purchasedLineProperties,
       change,
       bundleChanges,
     },
@@ -538,6 +567,32 @@ const createCandidate = ({
     discount,
     bundleChanges,
     selectionToken,
+  };
+};
+
+const createUpsellPersonalizationChange = ({
+  sourceVariantId,
+  offerVariantId,
+  properties,
+}: {
+  sourceVariantId: unknown;
+  offerVariantId: number;
+  properties: PurchasedLineProperty[];
+}) => {
+  if (properties.length === 0) return null;
+
+  return {
+    type: "set_metafield" as const,
+    namespace: "upsell",
+    key: "personalization",
+    value: JSON.stringify({
+      version: 1,
+      upsell: true,
+      sourceVariantId: normalizeShopifyId(String(sourceVariantId ?? "")),
+      offerVariantId: String(offerVariantId),
+      properties,
+    }),
+    valueType: "json_string" as const,
   };
 };
 
